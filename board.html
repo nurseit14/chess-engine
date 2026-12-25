@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>First chess engine</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#cfe3e4,#122a30);--ink:light-dark(#10262b,#e8f1f0);
+--dim:light-dark(#3c595f,#a5bfc1);--panel:light-dark(#f5fafa,#1b3a42);--light:#f6ead7;--dark:#3f8291;--mark:#f2c230}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:20px 16px;display:grid;gap:24px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));aspect-ratio:1;max-height:calc(100vh - 100px);max-width:calc(100vh - 100px);container-type:inline-size;border-radius:4px;overflow:hidden;box-shadow:0 6px 0 #0004}
+#board button{border:0;padding:0;position:relative;background:var(--light);cursor:pointer;aspect-ratio:1;font:10cqw/1 "Segoe UI Symbol","DejaVu Sans","Noto Sans Symbols 2","Apple Symbols",sans-serif}
+#board .d{background:var(--dark)}
+#board .last{background:color-mix(in srgb,var(--mark) 60%,var(--light))}
+#board .d.last{background:color-mix(in srgb,var(--mark) 55%,var(--dark))}
+#board .sel{background:var(--mark)}
+#board .check{background:#dd4a3c}
+#board .to::after{content:"";position:absolute;inset:36%;border-radius:50%;background:#10262b88}
+#board .to.full::after{inset:4%;background:none;border:.8cqw solid #10262b88}
+#board button:focus-visible{outline:3px solid #10262b;outline-offset:-3px}
+#board .w{color:#fff;-webkit-text-stroke:.35cqw #10262b;paint-order:stroke fill}
+#board .b{color:#10262b}
+#board small{position:absolute;-webkit-text-stroke:0;font:600 max(11px,1.9cqw)/1 system-ui,sans-serif;color:#10262b;left:4%;bottom:4%}
+#board small.r{top:4%;bottom:auto}
+h1{font-size:32px;line-height:1.1;margin:0 0 4px}
+#status{font-size:18px;margin:0 0 16px;min-height:27px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.row>*{flex:1 1 120px}
+#level,#brain{flex-basis:200px}
+.row button,select{min-height:44px;border:0;border-radius:6px;font:inherit;padding:0 14px;background:var(--panel);color:var(--ink);cursor:pointer}
+.row button:hover:enabled{background:var(--mark);color:#10262b}
+button:disabled,select:disabled{opacity:.5;cursor:default}
+section{background:var(--panel);border-radius:6px;padding:14px 16px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 8px}
+#bar{height:14px;background:#10262b;border-radius:3px;overflow:hidden;border:1px solid var(--dim)}
+#bar i{display:block;height:100%;width:50%;background:#fff}
+@media(prefers-reduced-motion:no-preference){#bar i{transition:width .3s}}
+#info{margin:8px 0 0;overflow-wrap:anywhere}
+#moves{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));max-height:190px;overflow-y:auto}
+#promo{display:none}
+</style>
+</head>
+<body>
+<main>
+<div id="board" aria-label="Chess board"></div>
+<div>
+  <h1>First chess engine</h1>
+  <p id="status" role="status">Loading</p>
+  <div id="promo" class="row" role="group" aria-label="Promote to"></div>
+  <div class="row">
+    <button id="white">New game as White</button>
+    <button id="black">New game as Black</button>
+    <button id="undo">Take back</button>
+    <select id="level" aria-label="Engine strength">
+      <option value="easy">Easy</option><option value="medium">Medium</option>
+      <option value="hard" selected>Hard, 3 seconds</option>
+      <option value="hardest">Hardest, 10 seconds</option>
+    </select>
+    <select id="brain" aria-label="How the engine judges positions">
+      <option value="handwritten">Brain: handwritten rules</option>
+      <option value="tuned">Brain: numbers tuned with ML</option>
+      <option value="network">Brain: neural network</option>
+    </select>
+  </div>
+  <section><h2>What the engine thinks</h2>
+    <div id="bar"><i></i></div><p id="info">It hasn't moved yet.</p></section>
+  <section><h2>Moves</h2><ol id="moves"></ol></section>
+</div>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const GLYPH = {k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟"};
+const NAME = {k:"king", q:"queen", r:"rook", b:"bishop", n:"knight", p:"pawn"};
+let game = {moves: [], side: "w", level: "hard", brain: "network"};
+try { game = {...game, ...JSON.parse(localStorage.getItem("game"))}; } catch {}
+let pos = null, selected = null, busy = false, info = null;
+
+const ask = async (path, body) => {
+  const r = await fetch(path, {method: "POST", body: JSON.stringify(body)});
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+};
+const myTurn = () => pos && !pos.result && pos.white === (game.side === "w");
+
+function draw() {
+  const last = game.moves.at(-1) || "";
+  const targets = pos.legal.filter(m => m.slice(0, 2) === selected).map(m => m.slice(2, 4));
+  const focus = document.activeElement?.dataset?.sq;
+  const cells = [];
+  for (let i = 0; i < 64; i++) {
+    const n = game.side === "w" ? i : 63 - i, f = n % 8, r = 8 - (n >> 3);
+    const sq = "abcdefgh"[f] + r, p = pos.pieces[sq], b = document.createElement("button");
+    b.dataset.sq = sq;
+    b.className = [(f + r) % 2 ? "d" : "",
+      last.slice(0, 2) === sq || last.slice(2, 4) === sq ? "last" : "",
+      pos.check === sq ? "check" : "", selected === sq ? "sel" : "",
+      targets.includes(sq) ? "to" + (p ? " full" : "") : "",
+      p ? (p < "a" ? "w" : "b") : ""].join(" ");
+    if (p) b.textContent = GLYPH[p.toLowerCase()] + "\uFE0E";
+    b.ariaLabel = sq + (p ? (p < "a" ? " white " : " black ") + NAME[p.toLowerCase()] : "");
+    if (i % 8 === 0) b.insertAdjacentHTML("beforeend", `<small class="r">${r}</small>`);
+    if (i > 55) b.insertAdjacentHTML("beforeend", `<small style="left:auto;right:4%">${"abcdefgh"[f]}</small>`);
+    cells.push(b);
+  }
+  $("board").replaceChildren(...cells);
+  if (focus) $("board").querySelector(`[data-sq=${focus}]`)?.focus();
+
+  $("status").textContent = pos.result || (myTurn()
+    ? (pos.check ? "You're in check." : "Your move.") : "Thinking…");
+  const s = pos.sans, rows = [];
+  for (let i = 0; i < s.length; i += 2) {
+    const li = document.createElement("li");
+    li.textContent = `${i / 2 + 1}. ${s[i]} ${s[i + 1] || ""}`;
+    rows.push(li);
+  }
+  $("moves").replaceChildren(...rows);
+  $("moves").scrollTop = 1e6;
+  if (info?.book) {
+    $("info").textContent = `It is playing from its opening book, heading for the line ${info.book}.`;
+    $("bar").firstChild.style.width = "50%";
+  } else if (info) {
+    const side = info.score > 0 ? "White" : "Black", pawns = Math.abs(info.score / 100).toFixed(1);
+    const verdict = info.mate ? `${side} can force mate in ${Math.abs(info.mate)}`
+      : pawns < 0.3 ? "About equal" : `${side} is ahead by about ${pawns} pawns`;
+    $("info").textContent = `${verdict}. It looked ${info.depth} half-moves ahead, checked ${info.nodes.toLocaleString()} positions in ${info.seconds.toFixed(1)} s, and expects ${info.line.join(" ")}.`;
+    $("bar").firstChild.style.width = info.mate ? (info.mate > 0 ? "100%" : "0%")
+      : 100 / (1 + Math.exp(-info.score / 250)) + "%";
+  } else {
+    $("info").textContent = "It hasn't moved yet.";
+    $("bar").firstChild.style.width = "50%";
+  }
+  lock();
+}
+
+function lock() {
+  for (const id of ["white", "black", "level", "brain"]) $(id).disabled = busy;
+  $("undo").disabled = busy || game.moves.length < (game.side === "w" ? 1 : 2);
+}
+
+async function update() {
+  busy = true;
+  lock();
+  try {
+    localStorage.setItem("game", JSON.stringify(game));
+  } catch {}
+  try {
+    pos = await ask("/position", {moves: game.moves});
+    draw();
+    if (!pos.result && !myTurn()) {
+      info = await ask("/think", {moves: game.moves, level: game.level, brain: game.brain});
+      game.moves.push(info.move);
+      return update();
+    }
+    busy = false;
+    draw();
+  } catch (e) {
+    busy = false;
+    $("status").textContent = "Can't reach the engine. Check that play.py is still running, then reload.";
+    if (/numpy/.test(e.message)) $("status").textContent = "The neural network needs numpy. Run: pip install numpy. Or pick another brain and start a new game.";
+    lock();
+  }
+}
+
+function play(move) {
+  selected = null;
+  $("promo").style.display = "none";
+  game.moves.push(move);
+  update();
+}
+
+$("board").addEventListener("click", e => {
+  const sq = e.target.closest("button")?.dataset.sq;
+  if (!sq || busy || !myTurn()) return;
+  $("promo").style.display = "none";
+  const moves = pos.legal.filter(m => m.startsWith(selected + sq));
+  if (selected && moves.length === 1) return play(moves[0]);
+  if (selected && moves.length) {
+    $("status").textContent = "Promote to:";
+    $("promo").style.display = "flex";
+    $("promo").replaceChildren(...moves.map(m => {
+      const b = document.createElement("button");
+      b.textContent = NAME[m[4]];
+      b.onclick = () => play(m);
+      return b;
+    }));
+    return;
+  }
+  selected = sq !== selected && pos.legal.some(m => m.startsWith(sq)) ? sq : null;
+  draw();
+});
+const start = side => { game.moves = []; game.side = side; info = selected = null; $("promo").style.display = "none"; update(); };
+$("white").onclick = () => start("w");
+$("black").onclick = () => start("b");
+$("undo").onclick = () => {
+  // Go back to the player's previous turn.
+  const mine = game.side === "w" ? 0 : 1;
+  do game.moves.pop(); while (game.moves.length % 2 !== mine);
+  info = selected = null;
+  $("promo").style.display = "none";
+  update();
+};
+for (const id of ["level", "brain"]) {
+  $(id).value = game[id];
+  $(id).onchange = () => { game[id] = $(id).value; try { localStorage.setItem("game", JSON.stringify(game)); } catch {} };
+}
+update();
+}
+</script>
+</body>
+</html>

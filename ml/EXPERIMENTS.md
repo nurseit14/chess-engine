@@ -49,8 +49,24 @@ the best score and the lower error.
 Final, with new openings: 128 units against the previous network, 2,000 games:
 **1,248 wins, 269 draws, 483 losses, 69.1%.**
 
+## Roughly how strong is it?
+
+Measured against Stockfish limited to fixed Elo levels, with Stockfish always getting
+0.2 seconds a move. These games also used the JavaScript copy, which is faster than
+the Python engine:
+
+| Engine's time per move | Games | Estimate on Stockfish's scale |
+|---|---|---|
+| 0.2 seconds | 144 | about 2100 (roughly 2000 to 2200) |
+| 3 seconds | 43 | about 2660 (roughly 2500 to 2800) |
+
+In the second row the engine had 15 times more time than its opponent, so that
+number is generous. In the first, results did not fit one rating neatly: it scored
+half the points at both 2100 and 2300, and overlooked some attacks on its own king.
+
 ## What this doesn't show
 
-- The Elo figure compares two versions of this engine. It is not a rating against people.
+- The Elo figure compares two versions of this engine. Neither it nor the
+  Stockfish estimate is a rating against people.
 - Each network was trained once. A different random start would move the numbers a little.
 - At longer thinking times, the balance between size and speed could change.

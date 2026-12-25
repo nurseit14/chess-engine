@@ -49,6 +49,9 @@ were played with a JavaScript copy of the engine that is not in this repository.
 **[ml/EXPERIMENTS.md](ml/EXPERIMENTS.md) tells the whole story**, including why the
 network with the best predictions was not the best player.
 
+The network also played itself 1,000 times from every opening in the book. The scores
+decide how often each one is picked ([results](ml/OPENINGS.md)).
+
 Read `ml/train.py` to see how a network learns, with nothing hidden in a library.
 
 ## Things to try, easiest first
